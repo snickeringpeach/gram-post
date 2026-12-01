@@ -1,4 +1,4 @@
-# Posts the day's queued carousel to Instagram and Facebook. Runs on GitHub, not the Mac.
+# Posts the day's queued carousel to Instagram, Facebook and Bluesky. Runs on GitHub, not the Mac.
 # Two crons so 7:30 New York is covered across daylight time: 11:32 and 12:32 UTC.
 # post.py only posts once per item, so the second run is a no-op when the first posted.
 name: post
@@ -31,6 +31,8 @@ jobs:
           META_PAGE_TOKEN: ${{ secrets.META_PAGE_TOKEN }}
           META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
           META_IG_ID: ${{ secrets.META_IG_ID }}
+          BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
+          BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
         run: python3 post.py ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}
       - name: record what posted
         if: always()

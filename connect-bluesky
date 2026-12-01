@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""./connect-bluesky — hook the Gazette's Bluesky account up to the morning poster.
+
+Make an app password first: Bluesky → Settings → Privacy and security → App passwords →
+Add App Password (name it "gram-post"). Then run this and paste it when asked. It checks
+the login works and stores BSKY_HANDLE and BSKY_APP_PASSWORD as secrets on the repo.
+Nothing is shown or saved on this Mac.
+"""
+import getpass
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+REPO = "snickeringpeach/gram-post"
+handle = input("Bluesky handle [quackerygazette.bsky.social]: ").strip() or "quackerygazette.bsky.social"
+pw = getpass.getpass("App password (hidden): ").strip()
+
+req = urllib.request.Request("https://bsky.social/xrpc/com.atproto.server.createSession",
+                             data=json.dumps({"identifier": handle, "password": pw}).encode(),
+                             headers={"Content-Type": "application/json"}, method="POST")
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        print(f"login ok: {json.load(r)['handle']}")
+except urllib.error.HTTPError as e:
+    sys.exit(f"login failed ({e.code}) — check the handle and app password, then rerun")
+
+subprocess.run("gh auth switch -u snickeringpeach >/dev/null 2>&1", shell=True)
+try:
+    for k, v in (("BSKY_HANDLE", handle), ("BSKY_APP_PASSWORD", pw)):
+        subprocess.run(["gh", "secret", "set", k, "-R", REPO, "--body", v], check=True)
+finally:
+    subprocess.run("gh auth switch -u lfreaney >/dev/null 2>&1", shell=True)
+print("stored. The next morning run posts to Bluesky along with Instagram and Facebook.")

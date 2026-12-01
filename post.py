@@ -30,6 +30,11 @@ TOKEN = os.environ.get("META_PAGE_TOKEN", "")
 PAGE = os.environ.get("META_PAGE_ID", "")
 IG = os.environ.get("META_IG_ID", "")
 DRY = "--dry-run" in sys.argv or not (TOKEN and PAGE and IG)
+BSKY_HANDLE = os.environ.get("BSKY_HANDLE", "")
+BSKY_PASS = os.environ.get("BSKY_APP_PASSWORD", "")
+BSKY = "https://bsky.social/xrpc"
+SITE = "quackerygazette.com"
+BSKY_FROM = "2026-12-02"   # Bluesky joined the run Dec 2026; earlier queue items never go there
 
 
 def call(method, path, **params):
@@ -90,6 +95,53 @@ def post_facebook(urls, caption):
     return call("POST", f"{PAGE}/feed", message=caption, **attached)["id"]
 
 
+def bsky_call(path, body=None, token=None, raw=None, ctype="application/json"):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(f"{BSKY}/{path}", data=data, method="POST" if data is not None else "GET")
+    req.add_header("Content-Type", ctype)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"bluesky {path}: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:400]}") from None
+
+
+def bsky_text(caption):
+    """Title and dek from the Instagram caption, hashtags dropped, the site last. 300 graphemes max."""
+    paras = [x.strip() for x in caption.split("\n\n") if x.strip() and not x.strip().startswith("#")]
+    head = "\n\n".join(paras[:2])
+    tail = f"\n\n{SITE}"
+    if len(head) + len(tail) > 300:
+        head = head[:300 - len(tail) - 1].rstrip() + "…"
+    return head + tail
+
+
+def post_bluesky(slug, caption):
+    s = bsky_call("com.atproto.server.createSession", {"identifier": BSKY_HANDLE, "password": BSKY_PASS})
+    tok, did = s["accessJwt"], s["did"]
+    title = caption.split("\n")[0].strip()
+    imgs = []
+    for f in sorted((ROOT / "images" / slug).glob("*.jpg"))[:4]:   # Bluesky takes four images a post
+        raw = f.read_bytes()
+        if len(raw) > 950_000:
+            continue
+        blob = bsky_call("com.atproto.repo.uploadBlob", raw=raw, token=tok, ctype="image/jpeg")["blob"]
+        imgs.append({"alt": title, "image": blob})
+    text = bsky_text(caption)
+    b = text.encode("utf-8")
+    start = b.rfind(SITE.encode())
+    record = {"$type": "app.bsky.feed.post", "text": text, "langs": ["en"],
+              "createdAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+              "facets": [{"index": {"byteStart": start, "byteEnd": start + len(SITE.encode())},
+                          "features": [{"$type": "app.bsky.richtext.facet#link", "uri": f"https://{SITE}"}]}]}
+    if imgs:
+        record["embed"] = {"$type": "app.bsky.embed.images", "images": imgs}
+    return bsky_call("com.atproto.repo.createRecord",
+                     {"repo": did, "collection": "app.bsky.feed.post", "record": record}, token=tok)["uri"]
+
+
 def reachable(url):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as r:
@@ -108,7 +160,9 @@ def main():
 
     for e in sorted(queue, key=lambda e: (e["date"], e.get("time", "07:30"))):
         slug, done = e["slug"], posted.get(e["slug"], {})
-        targets = [t for t in e.get("to", ["instagram", "facebook"]) if t not in done]
+        targets = [t for t in e.get("to", ["instagram", "facebook", "bluesky"]) if t not in done]
+        if not (BSKY_HANDLE and BSKY_PASS) or e["date"] < BSKY_FROM:
+            targets = [t for t in targets if t != "bluesky"]   # not hooked up yet: skip, don't count as missed
         if not targets:
             continue
         if e["date"] < today:
