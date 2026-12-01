@@ -176,9 +176,16 @@ def main():
         if DRY:
             bad = [u for u in urls if not reachable(u)]
             print("    images reachable" if not bad else f"    NOT reachable: {bad}")
+            if "bluesky" in targets:
+                print("    bluesky text: " + bsky_text(e["caption"]).replace("\n", " / "))
             continue
         for t in targets:
-            pid = (post_instagram if t == "instagram" else post_facebook)(urls, e["caption"])
+            if t == "bluesky":
+                pid = post_bluesky(slug, e["caption"])
+            elif t == "instagram":
+                pid = post_instagram(urls, e["caption"])
+            else:
+                pid = post_facebook(urls, e["caption"])
             done[t] = pid
             done[f"{t}_at"] = dt.datetime.now(NY).isoformat(timespec="minutes")
             posted[slug] = done
