@@ -34,7 +34,7 @@ BSKY_HANDLE = os.environ.get("BSKY_HANDLE", "")
 BSKY_PASS = os.environ.get("BSKY_APP_PASSWORD", "")
 BSKY = "https://bsky.social/xrpc"
 SITE = "quackerygazette.com"
-BSKY_FROM = "2026-12-02"   # Bluesky joined the run Dec 2026; earlier queue items never go there
+BSKY_FROM = "2026-12-01"   # Bluesky joined the run Dec 2026; earlier queue items never go there
 
 
 def call(method, path, **params):
