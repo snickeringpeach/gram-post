@@ -15,6 +15,9 @@ import urllib.request
 
 REPO = "snickeringpeach/gram-post"
 handle = input("Bluesky handle [quackerygazette.bsky.social]: ").strip() or "quackerygazette.bsky.social"
+handle = handle.lstrip("@")
+if "." not in handle:
+    handle += ".bsky.social"
 pw = getpass.getpass("App password (hidden): ").strip()
 
 req = urllib.request.Request("https://bsky.social/xrpc/com.atproto.server.createSession",
