@@ -55,4 +55,14 @@ try:
         subprocess.run(["gh", "secret", "set", k, "-R", REPO, "--body", v], check=True)
 finally:
     subprocess.run("gh auth switch -u lfreaney >/dev/null 2>&1", shell=True)
+# The workflow file has to pass the four secrets to post.py. Pushing a workflow change needs the
+# "workflow" scope on the snickeringpeach login; gh asks for it once in the browser.
+if subprocess.run("git diff --quiet HEAD -- .github/workflows/post.yml", shell=True).returncode:
+    subprocess.run("gh auth switch -u snickeringpeach >/dev/null 2>&1", shell=True)
+    try:
+        subprocess.run(["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"], check=True)
+        subprocess.run("git add .github/workflows/post.yml && git commit -qm 'post.yml: pass the X keys' && git pull --rebase -q && git push -q",
+                       shell=True, check=True)
+    finally:
+        subprocess.run("gh auth switch -u lfreaney >/dev/null 2>&1", shell=True)
 print("stored. The next morning run posts to X along with Instagram, Facebook and Bluesky.")
