@@ -35,6 +35,10 @@ BSKY_PASS = os.environ.get("BSKY_APP_PASSWORD", "")
 BSKY = "https://bsky.social/xrpc"
 SITE = "quackerygazette.com"
 BSKY_FROM = "2026-12-01"   # Bluesky joined the run Dec 2026; earlier queue items never go there
+X_KEYS = [os.environ.get(k, "") for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET")]
+X_ON = all(X_KEYS)
+X_FROM = "2026-12-17"      # X joins the run once ./connect-x has stored its keys; earlier items never go there
+X_API = "https://api.x.com/2"
 
 
 def call(method, path, **params):
@@ -142,6 +146,51 @@ def post_bluesky(slug, caption):
                      {"repo": did, "collection": "app.bsky.feed.post", "record": record}, token=tok)["uri"]
 
 
+def x_auth(method, url):
+    """OAuth 1.0a user-context header (HMAC-SHA1). JSON bodies are not part of the signature."""
+    import base64, hashlib, hmac, secrets as _s
+    key, ksec, tok, tsec = X_KEYS
+    q = lambda v: urllib.parse.quote(str(v), safe="~")
+    o = {"oauth_consumer_key": key, "oauth_nonce": _s.token_hex(16), "oauth_signature_method": "HMAC-SHA1",
+         "oauth_timestamp": str(int(time.time())), "oauth_token": tok, "oauth_version": "1.0"}
+    base = "&".join([method, q(url), q("&".join(f"{q(k)}={q(v)}" for k, v in sorted(o.items())))])
+    o["oauth_signature"] = base64.b64encode(hmac.new(f"{q(ksec)}&{q(tsec)}".encode(), base.encode(), hashlib.sha1).digest()).decode()
+    return "OAuth " + ", ".join(f'{q(k)}="{q(v)}"' for k, v in sorted(o.items()))
+
+
+def x_call(path, body):
+    url = f"{X_API}/{path}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": x_auth("POST", url), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"x {path}: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:400]}") from None
+
+
+def x_text(caption):
+    """Title and dek, hashtags dropped, no link (X bills a post with a URL at $0.20 against $0.015). 280 max."""
+    paras = [x.strip() for x in caption.split("\n\n") if x.strip() and not x.strip().startswith("#")]
+    head = "\n\n".join(paras[:2])
+    return head if len(head) <= 280 else head[:279].rstrip() + "…"
+
+
+def post_x(slug, caption):
+    import base64
+    ids = []
+    for f in sorted((ROOT / "images" / slug).glob("*.jpg"))[:4]:   # X takes four images a post
+        raw = f.read_bytes()
+        if len(raw) > 5_000_000:
+            continue
+        r = x_call("media/upload", {"media": base64.b64encode(raw).decode(), "media_category": "tweet_image"})
+        ids.append(r["data"]["id"])
+    body = {"text": x_text(caption)}
+    if ids:
+        body["media"] = {"media_ids": ids}
+    return x_call("tweets", body)["data"]["id"]
+
+
 def reachable(url):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as r:
@@ -160,9 +209,11 @@ def main():
 
     for e in sorted(queue, key=lambda e: (e["date"], e.get("time", "07:30"))):
         slug, done = e["slug"], posted.get(e["slug"], {})
-        targets = [t for t in e.get("to", ["instagram", "facebook", "bluesky"]) if t not in done]
+        targets = [t for t in e.get("to", ["instagram", "facebook", "bluesky", "x"]) if t not in done]
         if not (BSKY_HANDLE and BSKY_PASS) or e["date"] < BSKY_FROM:
             targets = [t for t in targets if t != "bluesky"]   # not hooked up yet: skip, don't count as missed
+        if not X_ON or e["date"] < X_FROM:
+            targets = [t for t in targets if t != "x"]
         if not targets:
             continue
         if e["date"] < today:
@@ -178,10 +229,14 @@ def main():
             print("    images reachable" if not bad else f"    NOT reachable: {bad}")
             if "bluesky" in targets:
                 print("    bluesky text: " + bsky_text(e["caption"]).replace("\n", " / "))
+            if "x" in targets:
+                print("    x text: " + x_text(e["caption"]).replace("\n", " / "))
             continue
         for t in targets:
             if t == "bluesky":
                 pid = post_bluesky(slug, e["caption"])
+            elif t == "x":
+                pid = post_x(slug, e["caption"])
             elif t == "instagram":
                 pid = post_instagram(urls, e["caption"])
             else:

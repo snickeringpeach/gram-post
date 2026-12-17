@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""./connect-x — hook the Gazette's X account up to the morning poster.
+
+First, on developer.x.com while signed in as the Gazette's X account:
+  1. Create a project and an app (any name, e.g. "gram-post").
+  2. App settings → User authentication settings → set app permissions to "Read and write".
+  3. Keys and tokens → copy the API Key and API Key Secret, then generate the Access Token and
+     Access Token Secret (generate them AFTER setting Read and write, or they stay read-only).
+  4. Buy credits and set a monthly spending limit in the Developer Console (a post with images and
+     no link is $0.015; the poster never puts a link in an X post).
+Then run this and paste the four values when asked. It checks they work (one call to
+/2/users/me) and stores them as secrets on the repo. Nothing is shown or saved on this Mac.
+"""
+import base64
+import getpass
+import hashlib
+import hmac
+import json
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REPO = "snickeringpeach/gram-post"
+vals = {k: getpass.getpass(f"{label} (hidden): ").strip() for k, label in (
+    ("X_API_KEY", "API Key"), ("X_API_SECRET", "API Key Secret"),
+    ("X_ACCESS_TOKEN", "Access Token"), ("X_ACCESS_SECRET", "Access Token Secret"))}
+
+
+def auth(method, url):
+    q = lambda v: urllib.parse.quote(str(v), safe="~")
+    o = {"oauth_consumer_key": vals["X_API_KEY"], "oauth_nonce": secrets.token_hex(16),
+         "oauth_signature_method": "HMAC-SHA1", "oauth_timestamp": str(int(time.time())),
+         "oauth_token": vals["X_ACCESS_TOKEN"], "oauth_version": "1.0"}
+    base = "&".join([method, q(url), q("&".join(f"{q(k)}={q(v)}" for k, v in sorted(o.items())))])
+    key = f"{q(vals['X_API_SECRET'])}&{q(vals['X_ACCESS_SECRET'])}".encode()
+    o["oauth_signature"] = base64.b64encode(hmac.new(key, base.encode(), hashlib.sha1).digest()).decode()
+    return "OAuth " + ", ".join(f'{q(k)}="{q(v)}"' for k, v in sorted(o.items()))
+
+
+url = "https://api.x.com/2/users/me"
+try:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": auth("GET", url)}), timeout=30) as r:
+        print(f"login ok: @{json.load(r)['data']['username']}")
+except urllib.error.HTTPError as e:
+    sys.exit(f"check failed ({e.code}): {e.read().decode('utf-8', 'replace')[:300]}\n"
+             "Check the four values (and that the app has Read and write and credits), then rerun.")
+
+subprocess.run("gh auth switch -u snickeringpeach >/dev/null 2>&1", shell=True)
+try:
+    for k, v in vals.items():
+        subprocess.run(["gh", "secret", "set", k, "-R", REPO, "--body", v], check=True)
+finally:
+    subprocess.run("gh auth switch -u lfreaney >/dev/null 2>&1", shell=True)
+print("stored. The next morning run posts to X along with Instagram, Facebook and Bluesky.")
