@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""./connect-mastodon — hook the Gazette's Mastodon account up to the morning poster. Free; no keys to buy.
+
+First, signed in to the Gazette's Mastodon account (e.g. on mastodon.social):
+  Preferences → Development → New application. Name it "gram-post". Scopes: leave only
+  write:statuses and write:media ticked. Submit, open the app, copy "Your access token".
+Then, from the gram-post folder, run this and paste the server address and the token. It checks
+the token works, stores MASTODON_BASE and MASTODON_TOKEN as secrets on the repo, and pushes the
+workflow change that passes them to the poster (gh asks once, in the browser, for the "workflow"
+permission). Nothing is shown or saved on this Mac.
+"""
+import getpass
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+REPO = "snickeringpeach/gram-post"
+base = (input("Server [https://mastodon.social]: ").strip() or "https://mastodon.social").rstrip("/")
+if not base.startswith("http"):
+    base = "https://" + base
+tok = getpass.getpass("Access token (hidden): ").strip()
+
+req = urllib.request.Request(f"{base}/api/v1/apps/verify_credentials", headers={"Authorization": f"Bearer {tok}"})
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        print(f"token ok: app \"{json.load(r).get('name', '?')}\" on {base}")
+except urllib.error.HTTPError as e:
+    sys.exit(f"check failed ({e.code}) — check the server address and token, then rerun")
+
+subprocess.run("gh auth switch -u snickeringpeach >/dev/null 2>&1", shell=True)
+try:
+    for k, v in (("MASTODON_BASE", base), ("MASTODON_TOKEN", tok)):
+        subprocess.run(["gh", "secret", "set", k, "-R", REPO, "--body", v], check=True)
+    if subprocess.run("git diff --quiet HEAD -- .github/workflows/post.yml", shell=True).returncode:
+        subprocess.run(["gh", "auth", "refresh", "-h", "github.com", "-s", "workflow"], check=True)
+        subprocess.run("git add .github/workflows/post.yml && git commit -qm 'post.yml: pass the Mastodon (and X) secrets' "
+                       "&& git pull --rebase -q && git push -q", shell=True, check=True)
+finally:
+    subprocess.run("gh auth switch -u lfreaney >/dev/null 2>&1", shell=True)
+print("stored. The next morning run posts to Mastodon along with Instagram, Facebook and Bluesky.")

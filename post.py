@@ -39,6 +39,10 @@ X_KEYS = [os.environ.get(k, "") for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS
 X_ON = all(X_KEYS)
 X_FROM = "2026-12-17"      # X joins the run once ./connect-x has stored its keys; earlier items never go there
 X_API = "https://api.x.com/2"
+MASTO_BASE = os.environ.get("MASTODON_BASE", "").rstrip("/")   # e.g. https://mastodon.social
+MASTO_TOKEN = os.environ.get("MASTODON_TOKEN", "")
+MASTO_ON = bool(MASTO_BASE and MASTO_TOKEN)
+MASTO_FROM = "2026-12-17"  # Mastodon joins the run once ./connect-mastodon has stored its token
 
 
 def call(method, path, **params):
@@ -191,6 +195,50 @@ def post_x(slug, caption):
     return x_call("tweets", body)["data"]["id"]
 
 
+def masto_req(path, data=None, ctype=None):
+    req = urllib.request.Request(f"{MASTO_BASE}{path}", data=data, method="POST",
+                                 headers={"Authorization": f"Bearer {MASTO_TOKEN}", **({"Content-Type": ctype} if ctype else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"mastodon {path}: HTTP {e.code} {e.read().decode('utf-8', 'replace')[:400]}") from None
+
+
+def masto_text(caption):
+    """Title and dek, hashtags dropped, the site last. 500 characters max; links are free here."""
+    paras = [x.strip() for x in caption.split("\n\n") if x.strip() and not x.strip().startswith("#")]
+    head, tail = "\n\n".join(paras[:2]), f"\n\nhttps://{SITE}"
+    if len(head) + len(tail) > 500:
+        head = head[:500 - len(tail) - 1].rstrip() + "…"
+    return head + tail
+
+
+def post_mastodon(slug, caption):
+    import uuid
+    title = caption.split("\n")[0].strip()
+    ids = []
+    for f in sorted((ROOT / "images" / slug).glob("*.jpg"))[:4]:   # Mastodon takes four images a post
+        raw = f.read_bytes()
+        if len(raw) > 8_000_000:
+            continue
+        b = uuid.uuid4().hex
+        body = (f"--{b}\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\n{title}\r\n"
+                f"--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{f.name}\"\r\n"
+                f"Content-Type: image/jpeg\r\n\r\n").encode() + raw + f"\r\n--{b}--\r\n".encode()
+        m = masto_req("/api/v2/media", body, f"multipart/form-data; boundary={b}")
+        for _ in range(20):                       # large images finish processing asynchronously
+            if m.get("url"):
+                break
+            time.sleep(3)
+            with urllib.request.urlopen(urllib.request.Request(f"{MASTO_BASE}/api/v1/media/{m['id']}",
+                                        headers={"Authorization": f"Bearer {MASTO_TOKEN}"}), timeout=60) as r:
+                m = json.load(r)
+        ids.append(m["id"])
+    body = {"status": masto_text(caption), "media_ids": ids, "visibility": "public", "language": "en"}
+    return masto_req("/api/v1/statuses", json.dumps(body).encode(), "application/json")["id"]
+
+
 def reachable(url):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as r:
@@ -209,11 +257,13 @@ def main():
 
     for e in sorted(queue, key=lambda e: (e["date"], e.get("time", "07:30"))):
         slug, done = e["slug"], posted.get(e["slug"], {})
-        targets = [t for t in e.get("to", ["instagram", "facebook", "bluesky", "x"]) if t not in done]
+        targets = [t for t in e.get("to", ["instagram", "facebook", "bluesky", "x", "mastodon"]) if t not in done]
         if not (BSKY_HANDLE and BSKY_PASS) or e["date"] < BSKY_FROM:
             targets = [t for t in targets if t != "bluesky"]   # not hooked up yet: skip, don't count as missed
         if not X_ON or e["date"] < X_FROM:
             targets = [t for t in targets if t != "x"]
+        if not MASTO_ON or e["date"] < MASTO_FROM:
+            targets = [t for t in targets if t != "mastodon"]
         if not targets:
             continue
         if e["date"] < today:
@@ -229,12 +279,16 @@ def main():
             print("    images reachable" if not bad else f"    NOT reachable: {bad}")
             if "bluesky" in targets:
                 print("    bluesky text: " + bsky_text(e["caption"]).replace("\n", " / "))
+            if "mastodon" in targets:
+                print("    mastodon text: " + masto_text(e["caption"]).replace("\n", " / "))
             if "x" in targets:
                 print("    x text: " + x_text(e["caption"]).replace("\n", " / "))
             continue
         for t in targets:
             if t == "bluesky":
                 pid = post_bluesky(slug, e["caption"])
+            elif t == "mastodon":
+                pid = post_mastodon(slug, e["caption"])
             elif t == "x":
                 pid = post_x(slug, e["caption"])
             elif t == "instagram":
