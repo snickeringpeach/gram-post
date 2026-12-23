@@ -171,6 +171,16 @@
   "instagram": "17970600252208093",
   "instagram_at": "2026-12-05T07:32-05:00"
  },
+ "positions": {
+  "bluesky": "at://did:plc:whi2tjnnaehbfvjqxwj2cz2a/app.bsky.feed.post/3n5dl6drqx62s",
+  "bluesky_at": "2026-12-23T07:32-05:00",
+  "facebook": "1216484198224082_122131808619451255",
+  "facebook_at": "2026-12-23T07:32-05:00",
+  "instagram": "18396845671231217",
+  "instagram_at": "2026-12-23T07:32-05:00",
+  "mastodon": "117835638627716982",
+  "mastodon_at": "2026-12-23T07:32-05:00"
+ },
  "problems-are-inevitable": {
   "facebook": "1216484198224082_122126112111451255",
   "facebook_at": "2026-11-19T07:32-05:00",
