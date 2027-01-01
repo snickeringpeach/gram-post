@@ -1,4 +1,14 @@
 {
+ "ai-suit-ultrahazardous": {
+  "bluesky": "at://did:plc:whi2tjnnaehbfvjqxwj2cz2a/app.bsky.feed.post/3n62grz7w6x2g",
+  "bluesky_at": "2027-01-01T09:45-05:00",
+  "facebook": "1216484198224082_122133125007451255",
+  "facebook_at": "2027-01-01T09:45-05:00",
+  "instagram": "17923853535520433",
+  "instagram_at": "2027-01-01T09:44-05:00",
+  "mastodon": "117887121639220172",
+  "mastodon_at": "2027-01-01T09:45-05:00"
+ },
  "boomer": {
   "facebook": "1216484198224082_122126495895451255",
   "facebook_at": "2026-11-21T07:32-05:00",
